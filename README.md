@@ -3,6 +3,8 @@ A teleporter-pads mod for Minetest
 
 Developed on Minetest 0.4.16, tested in Luanti 5.16.0 - try in other versions at your own risk :)
 
+Translations: English, German (`locale/tpad.de.tr`). Each player sees the language set in their client. New languages can be added by copying `locale/template.txt` to `locale/tpad.<language>.tr`.
+
 WIP mod forum discussion: https://forum.minetest.net/viewtopic.php?f=9&t=20081
 
 **Table of Contents**

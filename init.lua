@@ -6,6 +6,9 @@ tpad.mesh = "tpad-mesh.obj"
 tpad.nodename = "tpad:tpad"
 tpad.mod_path = minetest.get_modpath(tpad.mod_name)
 
+local S = minetest.get_translator(tpad.mod_name)
+tpad.S = S
+
 local PRIVATE_PAD_STRING = "Private (only owner)"
 local  PUBLIC_PAD_STRING = "Public (only owner's network)"
 local  GLOBAL_PAD_STRING = "Global (any network)"
@@ -37,10 +40,35 @@ local padtype_string_to_flag = {
 }
 
 local short_padtype_string = {
-	[PRIVATE_PAD] = "private",
-	 [PUBLIC_PAD] = "public",
-	 [GLOBAL_PAD] = "global",
+	[PRIVATE_PAD] = S("private"),
+	 [PUBLIC_PAD] = S("public"),
+	 [GLOBAL_PAD] = S("global"),
 }
+
+-- order of the pad types in the dropdown
+local padtype_dropdown_flags = { PRIVATE_PAD, PUBLIC_PAD, GLOBAL_PAD }
+
+-- The dropdown sends back the text of the selected item. With client-side
+-- translation that would be the translated text, which the server can't map
+-- back. So the dropdown items get translated on the server, in the language
+-- of the player who sees the form.
+local function translate_for(playername, str)
+	local translated = S(str)
+	if minetest.get_translated_string and minetest.get_player_information then
+		local info = minetest.get_player_information(playername)
+		local lang = info and info.lang_code or ""
+		if lang ~= "" then
+			translated = minetest.get_translated_string(lang, translated)
+		else
+			translated = minetest.get_translated_string("en", translated)
+		end
+	else
+		translated = str
+	end
+	-- smartfs doesn't escape dropdown items, so drop characters that would
+	-- break the formspec
+	return (translated:gsub("[,;%[%]\\%^]", " "))
+end
 
 local smartfs = dofile(tpad.mod_path .. "/lib/smartfs.lua")
 local notify = dofile(tpad.mod_path .. "/notify.lua")
@@ -56,7 +84,7 @@ local last_selected_global_index = {}
 local waypoint_hud_ids = {}
 
 minetest.register_privilege("tpad_admin", {
-	description = "Can edit and destroy any tpad",
+	description = S("Can edit and destroy any tpad"),
 	give_to_singleplayer = true,
 })
 
@@ -214,7 +242,7 @@ function tpad.command(playername, param)
 			world_pos = closest_pad.pos,
 			number = 0xFF0000,
 		})
-		notify(playername, "Waypoint to " .. closest_pad.name .. " displayed")
+		notify(playername, S("Waypoint to @1 displayed", closest_pad.name))
 	end
 end
 
@@ -252,7 +280,7 @@ end
 
 function tpad.on_place(itemstack, placer, pointed_thing)
 	if tpad.max_total_pads_reached(placer) then
-		notify.warn(placer, "You can't place any more pads")
+		notify.warn(placer, S("You can't place any more pads"))
 		return itemstack
 	end
 	local pos = tpad.get_pos_from_pointed(pointed_thing) or {}
@@ -262,7 +290,7 @@ function tpad.on_place(itemstack, placer, pointed_thing)
 		local meta = minetest.get_meta(pos)
 		local playername = placer:get_player_name()
 		meta:set_string("owner", playername)
-		meta:set_string("infotext", "TPAD Station by " .. playername .. " - right click to interact")
+		meta:set_string("infotext", S("TPAD Station by @1 - right click to interact", playername))
 		tpad.set_pad_data(pos, "", PRIVATE_PAD_STRING)
 	end
 	return itemstack
@@ -336,13 +364,14 @@ end
 
 function submit.save(form)
 	if form.playername ~= form.ownername and not minetest.get_player_privs(form.playername).tpad_admin then
-		notify.warn(form.playername, "The selected pad doesn't belong to you")
+		notify.warn(form.playername, S("The selected pad doesn't belong to you"))
 		return
 	end
 	local padname = form.state:get("padname_field"):getText()
-	local strpadtype = form.state:get("padtype_dropdown"):getSelectedItem()
+	local selected = form.state:get("padtype_dropdown"):getSelected()
+	local strpadtype = padtype_flag_to_string[padtype_dropdown_flags[selected] or PRIVATE_PAD]
 	if strpadtype == GLOBAL_PAD_STRING and tpad.max_global_pads_reached(form.playername) then
-		notify.warn(form.playername, "Can't add more pads to the Global Network, set to 'Public' instead")
+		notify.warn(form.playername, S("Can't add more pads to the Global Network, set to 'Public' instead"))
 		strpadtype = PUBLIC_PAD_STRING
 	end
 	tpad.set_pad_data(form.clicked_pos, padname, strpadtype)
@@ -358,25 +387,25 @@ function submit.teleport(form)
 		pad = form.localnet.by_name[selected_item]
 	end
 	if not pad then
-		notify.err(form.playername, "Error! Missing pad data!")
+		notify.err(form.playername, S("Error! Missing pad data!"))
 		return
 	end
 	-- check again with fresh data: the pad may have been removed or its
 	-- access settings may have changed since the list was shown
 	local target = tpad.get_pad_data(pad.pos)
 	if not target then
-		notify.warn(form.playername, "This pad doesn't exist anymore")
+		notify.warn(form.playername, S("This pad doesn't exist anymore"))
 		return
 	end
 	if not tpad.can_access(form.playername, target) then
-		notify.warn(form.playername, "You are not allowed to teleport to this pad")
+		notify.warn(form.playername, S("You are not allowed to teleport to this pad"))
 		return
 	end
 	local player = minetest.get_player_by_name(form.playername)
 	player:move_to(pad.pos, false)
 	
 	local padname = form.globalnet and pad.global_fullname or pad.local_fullname
-	notify(form.playername, "Teleported to " .. padname)
+	notify(form.playername, S("Teleported to @1", padname))
 	
 	tpad.hud_off(form.playername)
 	minetest.after(0, function()
@@ -454,17 +483,17 @@ function submit.delete(form)
 		local delete_pad = form.localnet.by_name[selected_item]
 		
 		if not delete_pad then
-			notify.warn(form.playername, "Please select a pad first")
+			notify.warn(form.playername, S("Please select a pad first"))
 			return
 		end
 		
 		if form.playername ~= form.ownername and not minetest.get_player_privs(form.playername).tpad_admin then
-			notify.warn(form.playername, "The selected pad doesn't belong to you")
+			notify.warn(form.playername, S("The selected pad doesn't belong to you"))
 			return
 		end
 		
 		if minetest.pos_to_string(delete_pad.pos) == minetest.pos_to_string(form.clicked_pos) then
-			notify.warn(form.playername, "You can't delete the current pad, destroy it manually")
+			notify.warn(form.playername, S("You can't delete the current pad, destroy it manually"))
 			return
 		end
 		
@@ -475,18 +504,17 @@ function submit.delete(form)
 		end
 
 		local delete_state = tpad.forms.confirm_pad_deletion:show(form.playername)
-		delete_state:get("padname_label"):setText(
-			YELLOW_ESCAPE .. delete_pad.local_fullname ..
-			WHITE_ESCAPE .. " by " ..
-			OWNER_ESCAPE_COLOR .. form.ownername
-		)
+		delete_state:get("padname_label"):setText(S("@1 by @2",
+			YELLOW_ESCAPE .. delete_pad.local_fullname .. WHITE_ESCAPE,
+			OWNER_ESCAPE_COLOR .. form.ownername .. WHITE_ESCAPE
+		))
 		
 		local confirm_button = delete_state:get("confirm_button")
 		confirm_button:onClick(function()
 			last_selected_index[form.playername .. ":" .. form.ownername] = nil
 			tpad.del_pad(form.ownername, delete_pad.pos)
 			minetest.remove_node(delete_pad.pos)
-			notify(form.playername, "Pad " .. delete_pad.local_fullname .. " destroyed")
+			notify(form.playername, S("Pad @1 destroyed", delete_pad.local_fullname))
 			reshow_main()
 		end)
 		
@@ -498,12 +526,12 @@ end
 function submit.access(form)
 	minetest.after(0, function()
 		if form.playername ~= form.ownername and not minetest.get_player_privs(form.playername).tpad_admin then
-			notify.warn(form.playername, "The selected pad doesn't belong to you")
+			notify.warn(form.playername, S("The selected pad doesn't belong to you"))
 			return
 		end
 		local pad = tpad.get_pad_data(form.clicked_pos)
 		if not pad then
-			notify.err(form.playername, "Error! Missing pad data!")
+			notify.err(form.playername, S("Error! Missing pad data!"))
 			return
 		end
 
@@ -517,11 +545,10 @@ function submit.access(form)
 		end
 
 		local access_state = tpad.forms.access:show(form.playername)
-		access_state:get("padname_label"):setText(
-			"Pad " .. YELLOW_ESCAPE .. pad.local_fullname ..
-			WHITE_ESCAPE .. " by " ..
-			OWNER_ESCAPE_COLOR .. form.ownername
-		)
+		access_state:get("padname_label"):setText(S("Pad @1 by @2",
+			YELLOW_ESCAPE .. pad.local_fullname .. WHITE_ESCAPE,
+			OWNER_ESCAPE_COLOR .. form.ownername .. WHITE_ESCAPE
+		))
 		local allowed_field = access_state:get("allowed_field")
 		allowed_field:setText(table.concat(pad.allowed, "\n"))
 
@@ -529,11 +556,11 @@ function submit.access(form)
 			local allowed, invalid = tpad.parse_player_list(allowed_field:getText(), form.ownername)
 			tpad.set_pad_allowed(form.clicked_pos, allowed)
 			if #invalid > 0 then
-				notify.warn(form.playername, "Ignored invalid names: " .. table.concat(invalid, ", "))
+				notify.warn(form.playername, S("Ignored invalid names: @1", table.concat(invalid, ", ")))
 			elseif #allowed > 0 then
-				notify(form.playername, "Access limited to " .. #allowed .. " player(s)")
+				notify(form.playername, S("Access limited to @1 player(s)", #allowed))
 			else
-				notify(form.playername, "Access list cleared, the pad type decides who can use it")
+				notify(form.playername, S("Access list cleared, the pad type decides who can use it"))
 			end
 			reshow_main()
 		end)
@@ -548,7 +575,7 @@ function tpad.on_rightclick(clicked_pos, node, clicker)
 	local pad = tpad.get_pad_data(clicked_pos)
 	
 	if not pad or not ownername then
-		notify.err(playername, "Error! Missing pad data!")
+		notify.err(playername, S("Error! Missing pad data!"))
 		return
 	end
 	
@@ -567,25 +594,32 @@ function tpad.on_rightclick(clicked_pos, node, clicker)
 		form.formname = "tpad.forms.main_owner"
 		form.state = tpad.forms.main_owner:show(playername)
 		local padname_field = form.state:get("padname_field")
-		padname_field:setLabel("This pad name (owned by " .. OWNER_ESCAPE_COLOR .. ownername .. WHITE_ESCAPE .. ")")
+		padname_field:setLabel(S("This pad name (owned by @1)", OWNER_ESCAPE_COLOR .. ownername .. WHITE_ESCAPE))
 		padname_field:setText(pad.name)
 		padname_field:onKeyEnter(function() submit.save(form) end)
 		form.state:get("save_button"):onClick(function() submit.save(form) end)
 		form.state:get("delete_button"):onClick(function() submit.delete(form) end)
 		form.state:get("access_button"):onClick(function() submit.access(form) end)
-		form.state:get("padtype_dropdown"):setSelectedItem(padtype_flag_to_string[pad.type])
+		local padtype_dropdown = form.state:get("padtype_dropdown")
+		padtype_dropdown:clearItems()
+		for index, flag in ipairs(padtype_dropdown_flags) do
+			padtype_dropdown:addItem(translate_for(playername, padtype_flag_to_string[flag]))
+			if flag == pad.type then
+				padtype_dropdown:setSelected(index)
+			end
+		end
 	elseif not tpad.can_access(playername, pad) then
 		if tpad.is_restricted(pad) then
-			notify.warn(playername, "You are not allowed to use this pad")
+			notify.warn(playername, S("You are not allowed to use this pad"))
 		else
-			notify.warn(playername, "This pad is private")
+			notify.warn(playername, S("This pad is private"))
 		end
 		return
 	else
 		form.viewername = playername
 		form.formname = "tpad.forms.main_visitor"
 		form.state = tpad.forms.main_visitor:show(playername)
-		form.state:get("visitor_label"):setText("Pad \"" .. pad.name .. "\", owned by " .. OWNER_ESCAPE_COLOR .. ownername)
+		form.state:get("visitor_label"):setText(S("Pad \"@1\", owned by @2", pad.name, OWNER_ESCAPE_COLOR .. ownername .. WHITE_ESCAPE))
 	end
 
 	form.localnet = submit.local_helper(ownername, form.viewername)
@@ -621,7 +655,7 @@ function tpad.can_dig(pos, player)
 			or minetest.get_player_privs(playername).tpad_admin then 
 		return true
 	end
-	notify.warn(playername, "This pad doesn't belong to you")
+	notify.warn(playername, S("This pad doesn't belong to you"))
 	return false
 end
 
@@ -639,23 +673,23 @@ tpad.forms = {}
 
 local function forms_add_padlist(state, is_global)
 	local pads_listbox = state:listbox(0.2, 2.4, 7.6, 4, "pads_listbox", {})	
-	local teleport_button = state:button(0.2, 7, 1.5, 0, "teleport_button", "Teleport")
-	local close_button = state:button(6.5, 7, 1.5, 0, "close_button", "Close")
+	local teleport_button = state:button(0.2, 7, 1.5, 0, "teleport_button", S("Teleport"))
+	local close_button = state:button(6.5, 7, 1.5, 0, "close_button", S("Close"))
 	close_button:setClose(true)	
 	if is_global then
-		local local_button = state:button(1.8, 7, 2.5, 0, "local_button", "Local Network")
+		local local_button = state:button(1.8, 7, 2.5, 0, "local_button", S("Local Network"))
 		local_button:setClose(true)
 	else
-		local global_button = state:button(1.8, 7, 2.5, 0, "global_button", "Global Network")
+		local global_button = state:button(1.8, 7, 2.5, 0, "global_button", S("Global Network"))
 		global_button:setClose(true)
 	end
-	state:label(0.2, 7.5, "teleport_label", "(you can doubleclick on a pad to teleport)")
+	state:label(0.2, 7.5, "teleport_label", S("(you can doubleclick on a pad to teleport)"))
 end
 
 tpad.forms.main_owner = smartfs.create("tpad.forms.main_owner", function(state)
 	state:size(8, 8);
 	state:field(0.5, 1, 6, 0, "padname_field", "", "")
-	local save_button = state:button(6.5, 0.7, 1.5, 0, "save_button", "Save")
+	local save_button = state:button(6.5, 0.7, 1.5, 0, "save_button", S("Save"))
 	save_button:setClose(true)
 
 	local padtype_dropdown = state:dropdown(0.2, 1.2, 6.2, 0, "padtype_dropdown")
@@ -663,10 +697,10 @@ tpad.forms.main_owner = smartfs.create("tpad.forms.main_owner", function(state)
 	padtype_dropdown:addItem(PUBLIC_PAD_STRING)
 	padtype_dropdown:addItem(GLOBAL_PAD_STRING)
 
-	local access_button = state:button(6.5, 1.5, 1.5, 0, "access_button", "Access")
+	local access_button = state:button(6.5, 1.5, 1.5, 0, "access_button", S("Access"))
 	access_button:setClose(true)
 
-	local delete_button = state:button(4.4, 7, 1.5, 0, "delete_button", "Delete")
+	local delete_button = state:button(4.4, 7, 1.5, 0, "delete_button", S("Delete"))
 
 	forms_add_padlist(state)
 end)
@@ -679,37 +713,37 @@ end)
 
 tpad.forms.confirm_pad_deletion = smartfs.create("tpad.forms.confirm_pad_deletion", function(state)
 	state:size(8, 2.5)
-	state:label(0, 0, "intro_label", "Are you sure you want to destroy pad")
+	state:label(0, 0, "intro_label", S("Are you sure you want to destroy pad"))
 	state:label(0, 0.5, "padname_label", "")
-	state:label(0, 1, "outro_label", "(you will not get the pad back)")
-	state:button(0, 2.2, 2, 0, "confirm_button", "Yes, delete it")
-	state:button(6, 2.2, 2, 0, "deny_button", "No, keep it")
+	state:label(0, 1, "outro_label", S("(you will not get the pad back)"))
+	state:button(0, 2.2, 2, 0, "confirm_button", S("Yes, delete it"))
+	state:button(6, 2.2, 2, 0, "deny_button", S("No, keep it"))
 end)
 
 tpad.forms.access = smartfs.create("tpad.forms.access", function(state)
 	state:size(8, 8)
-	state:label(0.2, 0.2, "title_label", "Who can use this pad and teleport to it?")
+	state:label(0.2, 0.2, "title_label", S("Who can use this pad and teleport to it?"))
 	state:label(0.2, 0.7, "padname_label", "")
-	state:textarea(0.5, 1.8, 7.3, 4.2, "allowed_field", "Allowed players (one per line, or separated by commas)")
-	state:label(0.2, 5.9, "hint1_label", "Empty list: the pad type decides who has access.")
-	state:label(0.2, 6.3, "hint2_label", "The owner and admins always have access.")
-	local save_button = state:button(0.2, 7, 1.5, 0, "save_button", "Save")
+	state:textarea(0.5, 1.8, 7.3, 4.2, "allowed_field", S("Allowed players (one per line, or separated by commas)"))
+	state:label(0.2, 5.9, "hint1_label", S("Empty list: the pad type decides who has access."))
+	state:label(0.2, 6.3, "hint2_label", S("The owner and admins always have access."))
+	local save_button = state:button(0.2, 7, 1.5, 0, "save_button", S("Save"))
 	save_button:setClose(true)
-	local back_button = state:button(6.5, 7, 1.5, 0, "back_button", "Back")
+	local back_button = state:button(6.5, 7, 1.5, 0, "back_button", S("Back"))
 	back_button:setClose(true)
 end)
 
 tpad.forms.global_network = smartfs.create("tpad.forms.global_network", function(state)
 	state:size(8, 8)
-	state:label(0.2, 1, "visitor_label", "Pick a pad from the Global Pads Network")
+	state:label(0.2, 1, "visitor_label", S("Pick a pad from the Global Pads Network"))
 	local is_global = true
 	forms_add_padlist(state, is_global)
 end)
 
 tpad.forms.global_network_admin = smartfs.create("tpad.forms.global_network_admin", function(state)
 	state:size(8, 8)
-	state:label(0.2, 1, "visitor_label", "Pick a pad from the Global Pads Network")
-	local admin_button = state:button(4.4, 7, 1.5, 0, "admin_button", "Admin")
+	state:label(0.2, 1, "visitor_label", S("Pick a pad from the Global Pads Network"))
+	local admin_button = state:button(4.4, 7, 1.5, 0, "admin_button", S("Admin"))
 	admin_button:setClose(true)
 	local is_global = true
 	forms_add_padlist(state, is_global)
@@ -717,12 +751,12 @@ end)
 
 tpad.forms.admin = smartfs.create("tpad.forms.admin", function(state)
 	state:size(8, 8)
-	state:label(0.2, 0.2, "admin_label", "TPAD Settings")
-	state:field(0.5, 2, 6, 0, "max_total_field", "Max total pads per player")
-	state:field(0.5, 3.5, 6, 0, "max_global_field", "Max global pads per player")
-	local save_button = state:button(6.5, 0.7, 1.5, 0, "save_button", "Save")
+	state:label(0.2, 0.2, "admin_label", S("TPAD Settings"))
+	state:field(0.5, 2, 6, 0, "max_total_field", S("Max total pads per player"))
+	state:field(0.5, 3.5, 6, 0, "max_global_field", S("Max global pads per player"))
+	local save_button = state:button(6.5, 0.7, 1.5, 0, "save_button", S("Save"))
 	save_button:setClose(true)
-	local close_button = state:button(6.5, 7, 1.5, 0, "close_button", "Close")
+	local close_button = state:button(6.5, 7, 1.5, 0, "close_button", S("Close"))
 	close_button:setClose(true)	
 end)
 
@@ -743,7 +777,7 @@ function tpad.decorate_pad_data(pos, pad, ownername)
 	pad.name = pad.name or ""
 	pad.type = pad.type or PUBLIC_PAD
 	pad.allowed = type(pad.allowed) == "table" and pad.allowed or {}
-	local restricted = #pad.allowed > 0 and (" (" .. #pad.allowed .. " allowed)") or ""
+	local restricted = #pad.allowed > 0 and (" " .. S("(@1 allowed)", #pad.allowed)) or ""
 	pad.local_fullname = pad.name .. " " .. pad.strpos .. " " .. short_padtype_string[pad.type] .. restricted
 	pad.global_fullname = "[" .. ownername .. "] " .. pad.name .. " " .. pad.strpos
 	return pad
@@ -818,11 +852,15 @@ minetest.register_node(tpad.nodename, {
 	on_place = tpad.on_place,
 	collision_box = collision_box,
 	selection_box = collision_box,
-	description = "Teleporter Pad",
+	description = S("Teleporter Pad"),
 	groups = {choppy = 2, dig_immediate = 2},
 	on_rightclick = tpad.on_rightclick,
 	can_dig = tpad.can_dig,
 	on_destruct = tpad.on_destruct,
 })
 
-minetest.register_chatcommand("tpad", {func = tpad.command})
+minetest.register_chatcommand("tpad", {
+	params = "[off]",
+	description = S("Show a waypoint to your closest pad, \"off\" removes it"),
+	func = tpad.command,
+})
